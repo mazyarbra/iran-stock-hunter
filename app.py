@@ -1,7 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Mobile web wrapper for IRAN STOCK HUNTER V7.
-Maps the current TSETMC market-watch schema (lva/lvc/pdv/pcl/insCode).
-"""
+"""Mobile web wrapper for IRAN STOCK HUNTER V7 with live incremental results."""
 import os
 import threading
 import traceback
@@ -13,22 +11,17 @@ import engine
 
 app = Flask(__name__)
 LOCK = threading.Lock()
+STOP_EVENT = threading.Event()
 STATE = {
     "running": False, "error": None, "results": [],
-    "meta": {}, "diagnostic": {}
+    "meta": {}, "diagnostic": {}, "stopped": False
 }
 
-# Current TSETMC market-watch keys first; legacy alternatives follow.
-CODE_KEYS = ("insCode", "inscode", "ins_code", "InsCode",
-             "instrumentCode", "instrument_id")
-SYMBOL_KEYS = ("lva", "lVal18AFC", "symbol", "l18",
-               "symbolName", "shortName", "instrumentName")
-NAME_KEYS = ("lvc", "lVal30", "name", "l30",
-             "companyName", "longName")
-# pdv = last trade price; pcl = closing price fallback.
-# Do not use "pc": in the supplied response it is negative price-change data.
-PRICE_KEYS = ("pdv", "pcl", "pClosing", "pDrCotVal",
-              "pl", "last", "close", "price")
+CODE_KEYS = ("insCode", "inscode", "ins_code", "InsCode", "instrumentCode", "instrument_id")
+SYMBOL_KEYS = ("lva", "lVal18AFC", "symbol", "l18", "symbolName", "shortName", "instrumentName")
+NAME_KEYS = ("lvc", "lVal30", "name", "l30", "companyName", "longName")
+# In the supplied market-watch response, pc is price-change data, not a usable price.
+PRICE_KEYS = ("pdv", "pcl", "pClosing", "pDrCotVal", "pl", "last", "close", "price")
 VOLUME_KEYS = ("qTotTran5J", "qtj", "tvol", "qTotTran", "volume", "vol")
 
 
@@ -43,12 +36,11 @@ def first(row, keys):
 
 
 def positive_number(row, keys):
-    """Return the first positive numeric value, skipping zero/negative fields."""
     if not isinstance(row, dict):
         return 0.0
     for key in keys:
-        value = row.get(key)
         try:
+            value = row.get(key)
             n = float(str(value).replace(",", "")) if value not in (None, "", "-") else 0.0
         except (TypeError, ValueError):
             n = 0.0
@@ -72,6 +64,21 @@ def json_safe(value):
     if isinstance(value, (list, tuple)):
         return [json_safe(v) for v in value[:30]]
     return str(value)
+
+
+def publish_progress(results, meta, diagnostic=None, running=True, stopped=False):
+    # Copy/sort before publishing so the browser sees a consistent snapshot.
+    ordered = sorted(results, key=lambda item: number(item.get("score")), reverse=True)
+    with LOCK:
+        STATE.update({
+            "running": running,
+            "error": None,
+            "results": [json_safe(item) for item in ordered],
+            "meta": dict(meta),
+            "stopped": stopped
+        })
+        if diagnostic is not None:
+            STATE["diagnostic"] = diagnostic
 
 
 def do_scan(mode="balanced"):
@@ -108,12 +115,20 @@ def do_scan(mode="balanced"):
                 candidates.append((code, symbol, name, price, volume))
 
         candidates.sort(key=lambda item: item[4], reverse=True)
-        requested = mode if mode in ("fast", "balanced", "full") else "balanced"
-        limit = 150 if requested == "fast" else 400 if requested == "balanced" else len(candidates)
+        mode = mode if mode in ("fast", "balanced", "full") else "balanced"
+        limit = 150 if mode == "fast" else 400 if mode == "balanced" else len(candidates)
         candidates = candidates[:limit]
-
+        total = len(candidates)
         results = []
         errors = short_history = empty_analysis = completed = 0
+
+        meta = {
+            "updated": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC"),
+            "market_total": len(rows), "valid_candidates": total,
+            "scanned": 0, "found": 0, "errors": 0,
+            "short_history": 0, "empty_analysis": 0, "progress": 0
+        }
+        publish_progress(results, meta, diag, running=True)
 
         def analyze_one(item):
             code, symbol, name, price, volume = item
@@ -136,9 +151,12 @@ def do_scan(mode="balanced"):
         with ThreadPoolExecutor(max_workers=4) as pool:
             futures = [pool.submit(analyze_one, item) for item in candidates]
             for future in as_completed(futures):
+                if STOP_EVENT.is_set():
+                    for pending in futures:
+                        pending.cancel()
+                    break
                 try:
                     value, status = future.result()
-                    completed += 1
                     if status == "short_history":
                         short_history += 1
                     elif status == "empty_analysis":
@@ -147,31 +165,32 @@ def do_scan(mode="balanced"):
                         results.append(value)
                 except Exception:
                     errors += 1
-                    completed += 1
+                completed += 1
+                meta = {
+                    "updated": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC"),
+                    "market_total": len(rows), "valid_candidates": total,
+                    "scanned": completed, "found": len(results),
+                    "errors": errors, "short_history": short_history,
+                    "empty_analysis": empty_analysis,
+                    "progress": int(completed * 100 / total) if total else 100
+                }
+                publish_progress(results, meta, running=True)
 
-        results.sort(key=lambda item: number(item.get("score")), reverse=True)
-        clean = [json_safe(item) for item in results]
-        meta = {
-            "updated": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC"),
-            "market_total": len(rows),
-            "valid_candidates": len(candidates),
-            "scanned": completed,
-            "found": len(clean),
-            "errors": errors,
-            "short_history": short_history,
-            "empty_analysis": empty_analysis,
-        }
-        with LOCK:
-            STATE.update({
-                "running": False, "error": None, "results": clean,
-                "meta": meta, "diagnostic": diag
-            })
+        stopped = STOP_EVENT.is_set()
+        meta.update({
+            "scanned": completed, "found": len(results),
+            "progress": int(completed * 100 / total) if total else 100,
+            "updated": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+        })
+        publish_progress(results, meta, running=False, stopped=stopped)
     except Exception as exc:
         with LOCK:
             STATE.update({
-                "running": False, "error": str(exc), "meta": {},
+                "running": False, "error": str(exc),
                 "diagnostic": {"trace": traceback.format_exc()[-5000:]}
             })
+    finally:
+        STOP_EVENT.clear()
 
 
 @app.get("/")
@@ -184,13 +203,20 @@ def start_scan():
     with LOCK:
         if STATE["running"]:
             return jsonify({"message": "اسکن در حال اجراست"})
+        STOP_EVENT.clear()
         STATE.update({
             "running": True, "error": None, "results": [],
-            "meta": {}, "diagnostic": {}
+            "meta": {}, "diagnostic": {}, "stopped": False
         })
     mode = (request.get_json(silent=True) or {}).get("mode", "balanced")
     threading.Thread(target=do_scan, args=(mode,), daemon=True).start()
-    return jsonify({"message": "درخواست اسکن ثبت شد"})
+    return jsonify({"message": "اسکن شروع شد؛ نتایج به‌تدریج نمایش داده می‌شوند"})
+
+
+@app.post("/api/stop")
+def stop_scan():
+    STOP_EVENT.set()
+    return jsonify({"message": "درخواست توقف ثبت شد"})
 
 
 @app.get("/api/results")
