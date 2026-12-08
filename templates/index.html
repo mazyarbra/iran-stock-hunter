@@ -1,0 +1,144 @@
+
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>شکارچی بورس</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:#f1f5f9;font-family:tahoma,Arial;padding:15px}
+.container{max-width:850px;margin:auto}
+h2{text-align:center;color:#38bdf8}
+button{border:0;border-radius:9px;padding:12px 18px;margin:4px;font-size:15px;cursor:pointer}
+.start{background:#16a34a;color:white}
+.stop{background:#dc2626;color:white}
+.status,.stats,.result{background:#1e293b;padding:13px;border-radius:10px;margin:10px 0}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.stat{text-align:center;background:#334155;padding:12px;border-radius:8px}
+.stat b{display:block;font-size:21px;color:#38bdf8;margin-top:7px}
+.progress{height:12px;background:#334155;border-radius:10px;overflow:hidden}
+.bar{height:100%;width:0;background:#22c55e;transition:width .3s}
+.result{border-right:4px solid #38bdf8}
+.result h3{margin:0 0 10px;color:#7dd3fc}
+small{color:#cbd5e1}
+.error{color:#fca5a5}
+</style>
+</head>
+<body>
+<div class="container">
+<h2>شکارچی بورس</h2>
+
+<div class="status" id="status">آماده اسکن بازار</div>
+
+<button class="start" onclick="startScan()">شروع اسکن بازار</button>
+<button class="stop" onclick="stopScan()">توقف اسکن</button>
+
+<div class="stats">
+ <div class="stat">بررسی‌شده<b id="scanned">۰</b></div>
+ <div class="stat">نمادهای پیدا شده<b id="found">۰</b></div>
+ <div class="stat">کل نمادها<b id="total">۰</b></div>
+ <div class="stat">خطاها<b id="errors">۰</b></div>
+</div>
+
+<div class="progress"><div class="bar" id="bar"></div></div>
+<p id="percent">۰٪</p>
+
+<h3>نتایج تحلیل زنده</h3>
+<div id="results">هنوز نتیجه‌ای ثبت نشده است.</div>
+</div>
+
+<script>
+let timer=null;
+let seen=new Set();
+
+function fa(v){
+ return Number(v||0).toLocaleString('fa-IR');
+}
+
+async function startScan(){
+ seen.clear();
+ document.getElementById('results').innerHTML='در حال دریافت اطلاعات بازار...';
+ document.getElementById('status').textContent='درخواست شروع اسکن ارسال شد';
+ try{
+  const r=await fetch('/api/scan',{
+   method:'POST',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({mode:'balanced'})
+  });
+  if(!r.ok) throw new Error('خطا در شروع اسکن');
+  poll();
+ }catch(e){
+  document.getElementById('status').textContent=e.message;
+ }
+}
+
+async function stopScan(){
+ try{
+  await fetch('/api/stop',{method:'POST'});
+  document.getElementById('status').textContent='درخواست توقف ارسال شد';
+ }catch(e){
+  document.getElementById('status').textContent='خطا در ارسال درخواست توقف';
+ }
+}
+
+function showResults(items){
+ if(!Array.isArray(items)) return;
+ const box=document.getElementById('results');
+ items.forEach((item)=>{
+  const code=String(item.ins_code||item.insCode||item.code||item.symbol||JSON.stringify(item));
+  if(seen.has(code)) return;
+  seen.add(code);
+
+  const name=item.symbol||item.lva||item.name||'نماد';
+  const score=item.score??item.total_score??'-';
+  const price=item.price??item.market_price??'-';
+  const rsi=item.rsi??'-';
+  const macd=item.macd??'-';
+  const reason=item.reason||item.reasons||item.signal||'';
+
+  const card=document.createElement('div');
+  card.className='result';
+  const title=document.createElement('h3');
+  title.textContent=name+' | امتیاز: '+score;
+  const detail=document.createElement('div');
+  detail.textContent='قیمت: '+price+' | RSI: '+rsi+' | MACD: '+macd;
+  const note=document.createElement('small');
+  note.textContent=typeof reason==='string'?reason:JSON.stringify(reason);
+  card.append(title,detail,note);
+  box.prepend(card);
+ });
+}
+
+async function poll(){
+ try{
+  const r=await fetch('/api/results',{cache:'no-store'});
+  const data=await r.json();
+  const meta=data.meta||data;
+
+  document.getElementById('scanned').textContent=fa(meta.scanned);
+  document.getElementById('found').textContent=fa(meta.found??(data.results||[]).length);
+  document.getElementById('total').textContent=fa(meta.valid_candidates??meta.market_total);
+  document.getElementById('errors').textContent=fa(meta.errors);
+
+  const total=Number(meta.valid_candidates||meta.market_total||0);
+  const done=Number(meta.scanned||0);
+  const pct=total?Math.min(100,Math.round(done/total*100)):0;
+  document.getElementById('bar').style.width=pct+'%';
+  document.getElementById('percent').textContent=fa(pct)+'٪';
+
+  document.getElementById('status').textContent=data.running?'اسکن در حال اجراست':'اسکن متوقف یا تمام شده است';
+  showResults(data.results||[]);
+  if(data.running){
+   clearTimeout(timer);
+   timer=setTimeout(poll,1500);
+  }
+ }catch(e){
+  document.getElementById('status').textContent='ارتباط با سرور برقرار نشد؛ دوباره تلاش می‌کنم';
+  clearTimeout(timer);
+  timer=setTimeout(poll,3000);
+ }
+}
+</script>
+</body>
+</html>
