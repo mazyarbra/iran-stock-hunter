@@ -7,138 +7,193 @@
 <title>شکارچی بورس</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#101827;color:#f1f5f9;font-family:tahoma,Arial;padding:15px}
-.container{max-width:850px;margin:auto}
-h2{text-align:center;color:#38bdf8}
-button{border:0;border-radius:9px;padding:12px 18px;margin:4px;font-size:15px;cursor:pointer}
+body{margin:0;background:#101827;color:#f1f5f9;font-family:tahoma,Arial,sans-serif}
+header{padding:18px 12px;text-align:center;background:#172338;border-bottom:1px solid #334155}
+h2{margin:0 0 8px;color:#38bdf8}
+.sub{font-size:12px;color:#94a3b8}
+main{max-width:900px;margin:auto;padding:12px}
+.actions{display:flex;gap:8px;margin:12px 0}
+button{flex:1;border:0;border-radius:9px;padding:13px;font-size:15px;font-weight:bold;cursor:pointer}
 .start{background:#16a34a;color:white}
 .stop{background:#dc2626;color:white}
-.status,.stats,.result{background:#1e293b;padding:13px;border-radius:10px;margin:10px 0}
-.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
-.stat{text-align:center;background:#334155;padding:12px;border-radius:8px}
-.stat b{display:block;font-size:21px;color:#38bdf8;margin-top:7px}
-.progress{height:12px;background:#334155;border-radius:10px;overflow:hidden}
-.bar{height:100%;width:0;background:#22c55e;transition:width .3s}
-.result{border-right:4px solid #38bdf8}
-.result h3{margin:0 0 10px;color:#7dd3fc}
-small{color:#cbd5e1}
-.error{color:#fca5a5}
+.status{background:#1e293b;border:1px solid #334155;padding:12px;border-radius:10px;margin-bottom:14px;font-size:13px;line-height:2}
+.section{margin:15px 0;background:#172338;border:1px solid #334155;border-radius:12px;overflow:hidden}
+.section h3{margin:0;padding:13px;font-size:15px;background:#22334d}
+.section h3 span{float:left;color:#cbd5e1}
+.item{padding:13px;border-top:1px solid #334155}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.symbol{font-size:17px;font-weight:bold;color:#fff}
+.rank{color:#94a3b8;font-size:12px}
+.score{font-size:17px;font-weight:bold;color:#38bdf8}
+.details{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:10px}
+.cell{background:#0f1b2d;padding:8px;border-radius:7px;font-size:12px;text-align:center}
+.cell b{display:block;color:#94a3b8;font-weight:normal;margin-bottom:5px}
+.reasons{font-size:12px;color:#cbd5e1;line-height:1.9;margin-top:8px}
+.empty{padding:15px;color:#94a3b8;font-size:13px;text-align:center}
+.good{border-right:4px solid #22c55e}
+.medium{border-right:4px solid #eab308}
+.weak{border-right:4px solid #64748b}
+.excellent{border-right:4px solid #38bdf8}
+@media(max-width:420px){.details{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>
 <body>
-<div class="container">
+<header>
 <h2>شکارچی بورس</h2>
+<div class="sub">اسکن زنده بازار بورس ایران | رتبه‌بندی بر اساس امتیاز</div>
+</header>
 
-<div class="status" id="status">آماده اسکن بازار</div>
-
-<button class="start" onclick="startScan()">شروع اسکن بازار</button>
-<button class="stop" onclick="stopScan()">توقف اسکن</button>
-
-<div class="stats">
- <div class="stat">بررسی‌شده<b id="scanned">۰</b></div>
- <div class="stat">نمادهای پیدا شده<b id="found">۰</b></div>
- <div class="stat">کل نمادها<b id="total">۰</b></div>
- <div class="stat">خطاها<b id="errors">۰</b></div>
+<main>
+<div class="actions">
+<button class="start" onclick="startScan()">شروع اسکن کل بازار</button>
+<button class="stop" onclick="stopScan()">توقف</button>
 </div>
 
-<div class="progress"><div class="bar" id="bar"></div></div>
-<p id="percent">۰٪</p>
+<div class="status" id="status">در انتظار شروع اسکن...</div>
 
-<h3>نتایج تحلیل زنده</h3>
-<div id="results">هنوز نتیجه‌ای ثبت نشده است.</div>
+<div id="results">
+<div class="empty">هنوز نتیجه‌ای دریافت نشده است.</div>
 </div>
+</main>
 
 <script>
 let timer=null;
-let seen=new Set();
 
-function fa(v){
- return Number(v||0).toLocaleString('fa-IR');
+function num(v){
+ if(v===null||v===undefined||v==="") return "—";
+ if(typeof v==="number") return Number(v.toFixed(2)).toLocaleString("fa-IR");
+ return String(v);
+}
+
+function getScore(x){
+ return Number(x.score ?? x.total_score ?? 0);
+}
+
+function getSymbol(x){
+ return x.symbol || x.lva || x.name || x.company || "بدون نام";
+}
+
+function getPrice(x){
+ return x.market_price ?? x.price ?? x.last_price ?? x.pdv ?? x.pcl;
+}
+
+function getReasons(x){
+ let r=x.reasons || x.signals || [];
+ if(Array.isArray(r)) return r.join("، ");
+ if(typeof r==="string") return r;
+ return "";
+}
+
+function groupItems(items,min,max){
+ return items.filter(x=>{
+  let s=getScore(x);
+  return s>=min && s<=max;
+ }).sort((a,b)=>getScore(b)-getScore(a));
+}
+
+function makeCard(x,index,cls){
+ return `
+ <div class="item ${cls}">
+  <div class="top">
+   <div>
+    <div class="rank">رتبه ${index+1}</div>
+    <div class="symbol">${escapeHTML(getSymbol(x))}</div>
+   </div>
+   <div class="score">${num(getScore(x))} امتیاز</div>
+  </div>
+  <div class="details">
+   <div class="cell"><b>قیمت</b>${num(getPrice(x))}</div>
+   <div class="cell"><b>RSI</b>${num(x.rsi)}</div>
+   <div class="cell"><b>MACD</b>${num(x.macd)}</div>
+   <div class="cell"><b>حد ضرر</b>${num(x.stop_loss)}</div>
+   <div class="cell"><b>هدف</b>${num(x.target)}</div>
+   <div class="cell"><b>حجم</b>${num(x.volume)}</div>
+  </div>
+  ${getReasons(x)?`<div class="reasons">${escapeHTML(getReasons(x))}</div>`:""}
+ </div>`;
+}
+
+function escapeHTML(value){
+ return String(value).replace(/[&<>"']/g,c=>({
+  "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+ }[c]));
+}
+
+function makeSection(title,items,cls){
+ return `
+ <section class="section">
+  <h3>${title}<span>${items.length.toLocaleString("fa-IR")} نماد</span></h3>
+  ${items.length?items.map((x,i)=>makeCard(x,i,cls)).join(""):'<div class="empty">هنوز نمادی در این گروه نیست.</div>'}
+ </section>`;
+}
+
+function render(data){
+ let items=Array.isArray(data.results)?data.results:[];
+ items.sort((a,b)=>getScore(b)-getScore(a));
+
+ let excellent=groupItems(items,80,Infinity);
+ let good=groupItems(items,65,79.999);
+ let medium=groupItems(items,50,64.999);
+ let weak=groupItems(items,-Infinity,49.999);
+
+ document.getElementById("results").innerHTML=
+  makeSection("⭐ ممتاز | امتیاز ۸۰ به بالا",excellent,"excellent")+
+  makeSection("🟢 خوب | امتیاز ۶۵ تا ۷۹",good,"good")+
+  makeSection("🟡 در حال بررسی | امتیاز ۵۰ تا ۶۴",medium,"medium")+
+  makeSection("⚪ سایر نمادها | امتیاز زیر ۵۰",weak,"weak");
+
+ let meta=data.meta||{};
+ document.getElementById("status").innerHTML=
+  `وضعیت: ${escapeHTML(data.status||"نامشخص")}<br>`+
+  `تعداد نتایج: ${items.length.toLocaleString("fa-IR")}<br>`+
+  `کل نمادهای بازار: ${num(meta.total_market)}<br>`+
+  `نمادهای قابل بررسی: ${num(meta.candidates)}<br>`+
+  `بررسی‌شده: ${num(meta.done)} از ${num(meta.total)}<br>`+
+  `آخرین به‌روزرسانی: ${new Date().toLocaleTimeString("fa-IR")}`;
+}
+
+async function refresh(){
+ try{
+  let response=await fetch("/api/results",{cache:"no-store"});
+  let data=await response.json();
+  if(data.error){
+   document.getElementById("status").textContent=data.error;
+   return;
+  }
+  render(data);
+ }catch(e){
+  document.getElementById("status").textContent="ارتباط با سرور برقرار نشد.";
+ }
 }
 
 async function startScan(){
- seen.clear();
- document.getElementById('results').innerHTML='در حال دریافت اطلاعات بازار...';
- document.getElementById('status').textContent='درخواست شروع اسکن ارسال شد';
  try{
-  const r=await fetch('/api/scan',{
-   method:'POST',
-   headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({mode:'balanced'})
+  document.getElementById("status").textContent="درخواست شروع اسکن ارسال شد...";
+  await fetch("/api/scan",{
+   method:"POST",
+   headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({mode:"full"})
   });
-  if(!r.ok) throw new Error('خطا در شروع اسکن');
-  poll();
+  if(timer) clearInterval(timer);
+  await refresh();
+  timer=setInterval(refresh,1500);
  }catch(e){
-  document.getElementById('status').textContent=e.message;
+  document.getElementById("status").textContent="خطا در شروع اسکن.";
  }
 }
 
 async function stopScan(){
  try{
-  await fetch('/api/stop',{method:'POST'});
-  document.getElementById('status').textContent='درخواست توقف ارسال شد';
+  await fetch("/api/stop",{method:"POST"});
+  document.getElementById("status").textContent="درخواست توقف ارسال شد.";
+  await refresh();
  }catch(e){
-  document.getElementById('status').textContent='خطا در ارسال درخواست توقف';
+  document.getElementById("status").textContent="خطا در توقف اسکن.";
  }
 }
 
-function showResults(items){
- if(!Array.isArray(items)) return;
- const box=document.getElementById('results');
- items.forEach((item)=>{
-  const code=String(item.ins_code||item.insCode||item.code||item.symbol||JSON.stringify(item));
-  if(seen.has(code)) return;
-  seen.add(code);
-
-  const name=item.symbol||item.lva||item.name||'نماد';
-  const score=item.score??item.total_score??'-';
-  const price=item.price??item.market_price??'-';
-  const rsi=item.rsi??'-';
-  const macd=item.macd??'-';
-  const reason=item.reason||item.reasons||item.signal||'';
-
-  const card=document.createElement('div');
-  card.className='result';
-  const title=document.createElement('h3');
-  title.textContent=name+' | امتیاز: '+score;
-  const detail=document.createElement('div');
-  detail.textContent='قیمت: '+price+' | RSI: '+rsi+' | MACD: '+macd;
-  const note=document.createElement('small');
-  note.textContent=typeof reason==='string'?reason:JSON.stringify(reason);
-  card.append(title,detail,note);
-  box.prepend(card);
- });
-}
-
-async function poll(){
- try{
-  const r=await fetch('/api/results',{cache:'no-store'});
-  const data=await r.json();
-  const meta=data.meta||data;
-
-  document.getElementById('scanned').textContent=fa(meta.scanned);
-  document.getElementById('found').textContent=fa(meta.found??(data.results||[]).length);
-  document.getElementById('total').textContent=fa(meta.valid_candidates??meta.market_total);
-  document.getElementById('errors').textContent=fa(meta.errors);
-
-  const total=Number(meta.valid_candidates||meta.market_total||0);
-  const done=Number(meta.scanned||0);
-  const pct=total?Math.min(100,Math.round(done/total*100)):0;
-  document.getElementById('bar').style.width=pct+'%';
-  document.getElementById('percent').textContent=fa(pct)+'٪';
-
-  document.getElementById('status').textContent=data.running?'اسکن در حال اجراست':'اسکن متوقف یا تمام شده است';
-  showResults(data.results||[]);
-  if(data.running){
-   clearTimeout(timer);
-   timer=setTimeout(poll,1500);
-  }
- }catch(e){
-  document.getElementById('status').textContent='ارتباط با سرور برقرار نشد؛ دوباره تلاش می‌کنم';
-  clearTimeout(timer);
-  timer=setTimeout(poll,3000);
- }
-}
+refresh();
+timer=setInterval(refresh,1500);
 </script>
 </body>
 </html>
