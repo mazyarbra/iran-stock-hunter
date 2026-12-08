@@ -1,6 +1,6 @@
 
 # -*- coding: utf-8 -*-
-"""IRAN STOCK HUNTER V7 - Full Market Live Scanner"""
+"""IRAN STOCK HUNTER V7 - Full Market Live Ranked Scanner"""
 
 import os
 import threading
@@ -12,11 +12,9 @@ from flask import Flask, jsonify, render_template, request
 import engine
 
 app = Flask(__name__)
-
 LOCK = threading.Lock()
 STOP_EVENT = threading.Event()
-
-MAX_WORKERS = 8
+MAX_WORKERS = 6
 
 STATE = {
     "running": False,
@@ -82,7 +80,7 @@ def json_safe(value):
 def publish(results, meta, diagnostic=None, running=True, stopped=False):
     ordered = sorted(
         results,
-        key=lambda item: number(item.get("score")),
+        key=lambda x: number(x.get("score")),
         reverse=True
     )
 
@@ -133,7 +131,6 @@ def do_scan(mode="full"):
                     (code, symbol, name, price, volume)
                 )
 
-        # نمادهای دارای حجم بالاتر زودتر بررسی می‌شوند.
         candidates.sort(
             key=lambda item: item[4],
             reverse=True
@@ -186,10 +183,7 @@ def do_scan(mode="full"):
 
             result = engine.analyze(hist, ct)
 
-            if not result:
-                return None, "empty_analysis"
-
-            if not isinstance(result, dict):
+            if not isinstance(result, dict) or not result:
                 return None, "empty_analysis"
 
             result.update({
@@ -245,7 +239,6 @@ def do_scan(mode="full"):
                     "progress": int(completed * 100 / total) if total else 100
                 }
 
-                # انتشار نتیجه پس از تکمیل هر نماد
                 publish(results, meta, running=True)
 
         stopped = STOP_EVENT.is_set()
