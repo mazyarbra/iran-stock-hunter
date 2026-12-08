@@ -1,0 +1,125 @@
+
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>شکارچی بورس</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:#eef3fb;font-family:Tahoma,Arial,sans-serif;padding:16px}
+main{max-width:850px;margin:auto}
+header,.panel,.stock{background:#1b293b;border:1px solid #30435b;border-radius:14px;padding:16px;margin-bottom:14px}
+h1{font-size:23px;margin:0 0 8px;color:#67d5b5}
+p{color:#b8c5d6;line-height:1.8}
+button,select{padding:13px;border-radius:9px;border:0;font-size:15px}
+button{background:#16a77b;color:white;font-weight:bold;width:100%;margin-top:10px}
+select{background:#263950;color:white;width:100%;margin-top:8px}
+#status{margin-top:12px;color:#ffd27a;line-height:1.8}
+.stock{border-right:4px solid #16a77b}
+.stock h3{margin:0 0 10px;color:#72dfbd}
+.item{display:inline-block;background:#263950;padding:7px 9px;border-radius:7px;margin:4px;font-size:12px;direction:rtl}
+.muted{color:#9eafc4;font-size:12px}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>شکارچی بورس</h1>
+<p>اسکن بازار بورس ایران بر اساس تحلیل تکنیکال</p>
+<div class="muted">نسخه موبایل | موتور تحلیل V7</div>
+</header>
+
+<section class="panel">
+<label>حجم اسکن</label>
+<select id="mode">
+<option value="fast">سریع - ۱۵۰ نماد</option>
+<option value="balanced" selected>متعادل - ۴۰۰ نماد</option>
+<option value="full">کامل - کل نمادهای دریافت‌شده</option>
+</select>
+<button onclick="startScan()">شروع اسکن بازار</button>
+<div id="status">آماده اسکن</div>
+</section>
+
+<section class="panel">
+<strong>نتایج اسکن</strong>
+<div id="meta" class="muted"></div>
+<div id="results"></div>
+</section>
+</main>
+
+<script>
+const statusBox=document.getElementById('status');
+const resultBox=document.getElementById('results');
+const metaBox=document.getElementById('meta');
+
+async function startScan(){
+try{
+statusBox.textContent='در حال ارسال درخواست اسکن...';
+const r=await fetch('/api/scan',{
+method:'POST',
+headers:{'Content-Type':'application/json'},
+body:JSON.stringify({mode:document.getElementById('mode').value})
+});
+const d=await r.json();
+statusBox.textContent=d.message||'درخواست ارسال شد';
+poll();
+}catch(e){statusBox.textContent='خطا در اتصال: '+e.message}
+}
+
+async function poll(){
+try{
+const r=await fetch('/api/results');
+const d=await r.json();
+if(d.running){
+statusBox.textContent='اسکن در حال اجراست؛ لطفاً منتظر بمانید...';
+setTimeout(poll,3000);
+return;
+}
+if(d.error){
+statusBox.textContent='خطای اسکن: '+d.error;
+return;
+}
+if(d.meta && d.meta.updated){
+statusBox.textContent='اسکن تمام شد';
+metaBox.textContent='نمادهای بازار: '+(d.meta.market_total||0)+
+' | بررسی‌شده: '+(d.meta.scanned||0)+
+' | نتیجه: '+(d.meta.found||0)+
+' | خطاها: '+(d.meta.errors||0)+
+' | زمان: '+d.meta.updated;
+render(d.results||[]);
+}else{
+statusBox.textContent='هنوز اسکن کاملی ثبت نشده است.';
+}
+}catch(e){
+statusBox.textContent='خطا در دریافت نتایج: '+e.message;
+}
+}
+
+function render(items){
+resultBox.innerHTML='';
+if(!items.length){
+resultBox.textContent='نمادی با شرایط فعلی پیدا نشد.';
+return;
+}
+items.forEach((item,index)=>{
+const card=document.createElement('div');
+card.className='stock';
+const title=document.createElement('h3');
+title.textContent=(index+1)+'. '+(item.symbol||'بدون نماد')+
+(item.name?' - '+item.name:'');
+card.appendChild(title);
+Object.entries(item).forEach(([key,value])=>{
+if(['symbol','name','history','ins_code'].includes(key) ||
+value===null || typeof value==='object')return;
+const span=document.createElement('span');
+span.className='item';
+span.textContent=key+': '+value;
+card.appendChild(span);
+});
+resultBox.appendChild(card);
+});
+}
+</script>
+</body>
+</html>
